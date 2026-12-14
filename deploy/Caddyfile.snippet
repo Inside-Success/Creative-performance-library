@@ -1,0 +1,15 @@
+# Creative Performance Library (namespace cpl, pinned to vps2; Service ClusterIP 10.43.10.80).
+# Google Workspace sign-in is enforced by the app itself (src/middleware.ts).
+cpl.insidesuccess.ai {
+	log
+	encode gzip
+	header X-Robots-Tag "noindex, nofollow"
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy 10.43.10.80:3000 {
+		transport http {
+			# A dashboard refresh is a full live Meta re-query (20-30 s); /api/sync allows 240 s.
+			read_timeout 300s
+			write_timeout 300s
+		}
+	}
+}

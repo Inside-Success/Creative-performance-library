@@ -1,0 +1,96 @@
+# Creative Performance Library on the istv-k3s cluster, pinned to istv-vps2.
+# The Secrets `cpl-env` and `ghcr-pull` are created out of band (see deploy/README.md).
+# CI changes the image with `kubectl set image`; it does not apply this file.
+# Caddy on vps2 (/opt/caddy/Caddyfile) proxies cpl.insidesuccess.ai to this Service's
+# fixed ClusterIP, so update the Service in place rather than deleting it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cpl
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cpl-data
+  namespace: cpl
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cpl
+  namespace: cpl
+spec:
+  replicas: 1 # the Meta snapshot is one file on an RWO volume: exactly one instance.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: cpl
+  template:
+    metadata:
+      labels:
+        app: cpl
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: istv-vps2 # the local-path PVC lives on this node
+      imagePullSecrets:
+        - name: ghcr-pull
+      securityContext:
+        fsGroup: 1000
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: cpl
+          image: IMAGE # replace before applying; see deploy/README.md
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - secretRef:
+                name: cpl-env
+          # These win over the same names in cpl-env.
+          env:
+            - name: AUTH_URL
+              value: https://cpl.insidesuccess.ai
+            - name: META_SNAPSHOT_PATH
+              value: /var/lib/cpl/meta-snapshot.json
+          ports:
+            - name: http
+              containerPort: 3000
+          readinessProbe:
+            tcpSocket: {port: 3000}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: 3000}
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/cpl
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: cpl-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cpl
+  namespace: cpl
+spec:
+  type: ClusterIP
+  clusterIP: 10.43.10.80 # fixed, like the other vps2 apps Caddy proxies to
+  selector:
+    app: cpl
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000

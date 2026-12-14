@@ -1,0 +1,53 @@
+name: Deploy to vps2 (k3s)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency: { group: deploy-cpl, cancel-in-progress: false }
+
+env:
+  IMAGE: ghcr.io/inside-success/creative-performance-library
+
+jobs:
+  build-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # The key is locked on vps2 to /opt/bots/cpl/deploy.sh, which takes only the
+      # commit SHA, rolls the deployment, and rolls back if it doesn't become ready.
+      - name: Roll out on vps2
+        env:
+          SSH_KEY: ${{ secrets.VPS2_DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.VPS2_HOST }}
+          SSH_USER: ${{ secrets.VPS2_DEPLOY_USER }}
+        run: |
+          if [ -z "$SSH_KEY" ] || [ -z "$HOST" ] || [ -z "$SSH_USER" ]; then
+            echo "::error::Set the VPS2_DEPLOY_SSH_KEY, VPS2_HOST and VPS2_DEPLOY_USER repo secrets (deploy/README.md, \"First deployment\")."
+            exit 1
+          fi
+          install -m 600 /dev/null ~/key && printf '%s\n' "$SSH_KEY" > ~/key
+          ssh -i ~/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new \
+            "$SSH_USER@$HOST" "${{ github.sha }}"

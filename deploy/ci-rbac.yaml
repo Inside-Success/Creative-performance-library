@@ -1,0 +1,46 @@
+# What the GitHub deploy may do, and only inside this namespace (deploy/deploy.sh on vps2 uses it):
+# point the Deployment at a new image, watch the rollout, and roll it back.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cpl-ci
+  namespace: cpl
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cpl-ci-token
+  namespace: cpl
+  annotations:
+    kubernetes.io/service-account.name: cpl-ci
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cpl-ci
+  namespace: cpl
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "patch", "update"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cpl-ci
+  namespace: cpl
+subjects:
+  - kind: ServiceAccount
+    name: cpl-ci
+    namespace: cpl
+roleRef:
+  kind: Role
+  name: cpl-ci
+  apiGroup: rbac.authorization.k8s.io
